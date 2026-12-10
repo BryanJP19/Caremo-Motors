@@ -44,17 +44,19 @@ export function ActionForm({
   return (
     <FormStateCtx.Provider value={state}>
       <form ref={ref} action={formAction} id={id} noValidate>
-        {state?.error && (
-          <div role="alert" className="mb-4 rounded-[var(--radius-ctl)] border border-signal/30 bg-signal-50 px-3 py-2 text-[13px] text-signal">
-            {state.error}
-          </div>
-        )}
-        {state?.ok && (state.message || successMessage) && (
-          <div role="status" className="mb-4 rounded-[var(--radius-ctl)] border border-ok/25 bg-ok-50 px-3 py-2 text-[13px] text-ok">
-            {state.message || successMessage}
-          </div>
-        )}
-        <div className={className}>{children}</div>
+        <div className={className}>
+          {state?.error && (
+            <div role="alert" className="col-span-full mb-4 rounded-[var(--radius-ctl)] border border-signal/30 bg-signal-50 px-3 py-2 text-[13px] text-signal">
+              {state.error}
+            </div>
+          )}
+          {state?.ok && (state.message || successMessage) && (
+            <div role="status" className="col-span-full mb-4 rounded-[var(--radius-ctl)] border border-ok/25 bg-ok-50 px-3 py-2 text-[13px] text-ok">
+              {state.message || successMessage}
+            </div>
+          )}
+          {children}
+        </div>
       </form>
     </FormStateCtx.Provider>
   );
