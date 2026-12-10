@@ -19,10 +19,12 @@ export const invalid = (msg: string, fieldErrors?: Record<string, string[]>) => 
 export function normalizeError(err: unknown): AppError {
   if (err instanceof AppError) return err;
   const e = err as { code?: string; meta?: { target?: unknown; constraint?: unknown; driverAdapterError?: { cause?: { constraint?: unknown; originalMessage?: string } } }; message?: string };
-  const constraint = String(
-    e?.meta?.constraint ?? e?.meta?.driverAdapterError?.cause?.constraint ?? e?.meta?.target ?? e?.message ?? "",
-  );
-  if (e?.code === "P2002" || /unique|duplicate/i.test(constraint)) {
+  // Solo metadatos de la restricción: el mensaje de Prisma cita la llamada (p.ej. findUniqueOrThrow)
+  // y no sirve para decidir si fue un duplicado.
+  const constraint = String(e?.meta?.constraint ?? e?.meta?.driverAdapterError?.cause?.constraint ?? e?.meta?.target ?? "");
+  const pgCode = (e?.meta?.driverAdapterError?.cause as { originalCode?: string } | undefined)?.originalCode;
+  if (e?.code === "P2002" || pgCode === "23505") {
+    console.warn("[unique]", constraint || e?.message);
     if (constraint.includes("sales_one_active_per_vehicle")) return conflict("Este vehículo ya tiene una venta activa.");
     if (constraint.includes("reservations_one_active_per_vehicle")) return conflict("Este vehículo ya tiene una reserva activa.");
     if (constraint.includes("cash_sessions_one_open")) return conflict("Esta caja ya tiene una sesión abierta.");

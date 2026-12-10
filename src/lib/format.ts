@@ -89,3 +89,8 @@ export function phone(v: string | null | undefined) {
   const d = v.replace(/\D/g, "");
   return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : v;
 }
+
+/** Fecha de hoy (o de `d`) en la zona del dealer, en formato YYYY-MM-DD para inputs de fecha. */
+export function isoDay(d: Date = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}

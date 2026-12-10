@@ -8,6 +8,7 @@ import { emit } from "../../automation/engine";
 import { fromCents, toCents } from "@/lib/money";
 import { assertFunds, bankBalanceCents, cashSessionBalanceCents, resolveMoneyTarget } from "./ledger";
 import { addVehicleCostTx } from "../inventory/vehicles";
+import { homeBranchId } from "../../branch";
 import type { Prisma } from "@/generated/prisma/client";
 
 // ── Cajas ────────────────────────────────────────────────────
@@ -130,7 +131,7 @@ export async function recordMovement(ctx: Ctx, input: z.infer<typeof movementSch
     if (input.direction === "OUT") await assertFunds(tx, target, cents);
     const type = input.direction === "IN" ? (input.kind === "ADJUSTMENT" ? "ADJUSTMENT_IN" : "INCOME") : input.kind === "ADJUSTMENT" ? "ADJUSTMENT_OUT" : "EXPENSE";
     const t = await tx.transaction.create({
-      data: { type, amount: fromCents(cents), description: input.description, category: input.category ?? (input.kind === "ADJUSTMENT" ? "ADJUSTMENT" : "OTHER"), branchId: target.branchId ?? ctx.branchIds[0], cashRegisterId: target.cashRegisterId, cashSessionId: target.cashSessionId, bankAccountId: target.bankAccountId, reference: input.reference, createdById: ctx.userId },
+      data: { type, amount: fromCents(cents), description: input.description, category: input.category ?? (input.kind === "ADJUSTMENT" ? "ADJUSTMENT" : "OTHER"), branchId: target.branchId ?? (await homeBranchId(tx, ctx)), cashRegisterId: target.cashRegisterId, cashSessionId: target.cashSessionId, bankAccountId: target.bankAccountId, reference: input.reference, createdById: ctx.userId },
     });
     await audit(tx, ctx, { action: "create", entity: "transaction", entityId: t.id, branchId: t.branchId, after: t });
     return t;
@@ -162,8 +163,8 @@ export async function transferFunds(ctx: Ctx, input: z.infer<typeof transferSche
     const group = randomUUID();
     const desc = input.description ?? "Transferencia entre cuentas";
     const amount = fromCents(cents);
-    await tx.transaction.create({ data: { type: "TRANSFER_OUT", amount, description: desc, category: "TRANSFER", branchId: src.branchId ?? dst.branchId ?? ctx.branchIds[0], cashRegisterId: src.cashRegisterId, cashSessionId: src.cashSessionId, bankAccountId: src.bankAccountId, transferGroupId: group, createdById: ctx.userId } });
-    await tx.transaction.create({ data: { type: "TRANSFER_IN", amount, description: desc, category: "TRANSFER", branchId: dst.branchId ?? src.branchId ?? ctx.branchIds[0], cashRegisterId: dst.cashRegisterId, cashSessionId: dst.cashSessionId, bankAccountId: dst.bankAccountId, transferGroupId: group, createdById: ctx.userId } });
+    await tx.transaction.create({ data: { type: "TRANSFER_OUT", amount, description: desc, category: "TRANSFER", branchId: src.branchId ?? dst.branchId ?? (await homeBranchId(tx, ctx)), cashRegisterId: src.cashRegisterId, cashSessionId: src.cashSessionId, bankAccountId: src.bankAccountId, transferGroupId: group, createdById: ctx.userId } });
+    await tx.transaction.create({ data: { type: "TRANSFER_IN", amount, description: desc, category: "TRANSFER", branchId: dst.branchId ?? src.branchId ?? (await homeBranchId(tx, ctx)), cashRegisterId: dst.cashRegisterId, cashSessionId: dst.cashSessionId, bankAccountId: dst.bankAccountId, transferGroupId: group, createdById: ctx.userId } });
     await audit(tx, ctx, { action: "transfer", entity: "transaction", entityId: group, summary: `${amount}` });
   });
 }
@@ -324,7 +325,7 @@ export async function payPayable(ctx: Ctx, input: z.infer<typeof payPayableSchem
     await tx.accountPayable.update({ where: { id: ap.id }, data: { status: toCents(after.balance) === 0 ? "PAID" : "PARTIAL" } });
     if (ap.expenseId && toCents(after.balance) === 0) await tx.expense.update({ where: { id: ap.expenseId }, data: { status: "PAID" } });
     const pay = await tx.payablePayment.create({ data: { payableId: ap.id, amount, method: input.method, reference: input.reference, createdById: ctx.userId } });
-    await tx.transaction.create({ data: { type: "EXPENSE", amount, description: `Pago a ${ap.supplier.name}: ${ap.description}`, category: "AP_PAYMENT", branchId: target.branchId ?? ctx.branchIds[0], cashRegisterId: target.cashRegisterId, cashSessionId: target.cashSessionId, bankAccountId: target.bankAccountId, payablePaymentId: pay.id, reference: input.reference, createdById: ctx.userId } });
+    await tx.transaction.create({ data: { type: "EXPENSE", amount, description: `Pago a ${ap.supplier.name}: ${ap.description}`, category: "AP_PAYMENT", branchId: target.branchId ?? (await homeBranchId(tx, ctx)), cashRegisterId: target.cashRegisterId, cashSessionId: target.cashSessionId, bankAccountId: target.bankAccountId, payablePaymentId: pay.id, reference: input.reference, createdById: ctx.userId } });
     await audit(tx, ctx, { action: "pay", entity: "account_payable", entityId: ap.id, summary: `${amount} a ${ap.supplier.name}` });
     return pay;
   });
@@ -360,7 +361,8 @@ export async function financeLookups(ctx: Ctx) {
     db.branch.findMany({ where: { active: true, ...(ctx.allBranches ? {} : { id: { in: ctx.branchIds } }) }, orderBy: { name: "asc" } }),
   ]);
   return {
-    registers: registers.map((r) => ({ value: r.id, label: `${r.name}${r.sessions.length ? "" : " (cerrada)"}` })),
+    // Cajas abiertas primero: son las que pueden recibir o entregar efectivo.
+    registers: [...registers].sort((a, b) => b.sessions.length - a.sessions.length).map((r) => ({ value: r.id, label: `${r.name}${r.sessions.length ? "" : " (cerrada)"}` })),
     banks: banks.map((b) => ({ value: b.id, label: `${b.name} · ${b.bankName} ••${b.accountNumber.slice(-4)}` })),
     categories: categories.map((c) => ({ value: c.id, label: c.name })),
     costCenters: costCenters.map((c) => ({ value: c.id, label: c.name })),

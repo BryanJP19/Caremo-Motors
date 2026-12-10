@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { db, type Tx } from "../../db";
+import { homeBranchId } from "../../branch";
 import { audit } from "../../audit";
 import { assertCan, assertCanAny, branchScope, can, ownershipScope, requireScope, type Ctx } from "../../rbac/guard";
 import { forbidden, invalid, notFound } from "../../errors";
@@ -72,7 +73,7 @@ export async function createCustomer(ctx: Ctx, input: CustomerInput, opts: { all
     throw invalid(`Posible cliente duplicado: ${d.firstName} ${d.lastName ?? ""} (${d.phone ?? d.email ?? d.documentNumber}). Revisa antes de crear uno nuevo o marca "crear de todas formas".`);
   }
   const ownerId = input.ownerId && can(ctx, "leads.assign") ? input.ownerId : ctx.userId;
-  const c = await db.customer.create({ data: { ...customerData(input), ownerId, branchId: input.branchId ?? ctx.branchIds[0] ?? null } });
+  const c = await db.customer.create({ data: { ...customerData(input), ownerId, branchId: input.branchId ?? (await homeBranchId(db, ctx)) } });
   await audit(db, ctx, { action: "create", entity: "customer", entityId: c.id, summary: `${c.firstName} ${c.lastName ?? ""}` });
   return c;
 }
@@ -181,7 +182,7 @@ export async function createLead(ctx: Ctx | null, input: LeadInput) {
   const result = await db.$transaction(async (tx) => {
     const vehicle = input.vehicleId ? await tx.vehicle.findUnique({ where: { id: input.vehicleId }, include: { brand: true, model: true } }) : null;
     const campaign = input.campaignCode ? await tx.campaign.findUnique({ where: { code: input.campaignCode } }) : null;
-    const branchId = input.branchId ?? vehicle?.branchId ?? (ctx?.branchIds[0] ?? (await tx.branch.findFirst({ where: { active: true }, orderBy: { createdAt: "asc" } }))?.id) ?? null;
+    const branchId = input.branchId ?? vehicle?.branchId ?? (ctx ? await homeBranchId(tx, ctx) : (await tx.branch.findFirst({ where: { active: true }, orderBy: { createdAt: "asc" } }))?.id) ?? null;
     const assignedToId = input.assignedToId && ctx && can(ctx, "leads.assign") ? input.assignedToId : ctx && can(ctx, "opportunities.read.own") && !can(ctx, "leads.assign") ? ctx.userId : null;
 
     const [first, ...rest] = input.fullName.trim().split(/\s+/);
@@ -364,7 +365,7 @@ export async function createOpportunity(ctx: Ctx, input: z.infer<typeof opportun
     data: {
       title: input.title || `${customer.firstName} ${customer.lastName ?? ""}, ${vehicle ? `${vehicle.brand.name} ${vehicle.model.name} ${vehicle.year}` : "interés general"}`.replace(/\s+/g, " "),
       customerId: customer.id, vehicleId: vehicle?.id, amount: vehicle?.listPrice ?? (input.amount !== undefined ? fromCents(toCents(input.amount)) : null),
-      ownerId: customer.ownerId ?? ctx.userId, branchId: vehicle?.branchId ?? customer.branchId ?? ctx.branchIds[0], source: input.source,
+      ownerId: customer.ownerId ?? ctx.userId, branchId: vehicle?.branchId ?? customer.branchId ?? (await homeBranchId(db, ctx)), source: input.source,
       expectedCloseDate: input.expectedCloseDate ? new Date(`${input.expectedCloseDate}T12:00:00-04:00`) : null, probability: STAGE_PROBABILITY.NEW,
       stageHistory: { create: { toStage: "NEW", userId: ctx.userId } },
     },

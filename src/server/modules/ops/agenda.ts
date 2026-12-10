@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { db } from "../../db";
+import { homeBranchId } from "../../branch";
 import { audit } from "../../audit";
 import { assertCan, can, type Ctx } from "../../rbac/guard";
 import { forbidden, invalid, notFound } from "../../errors";
@@ -34,7 +35,7 @@ export async function createAppointment(ctx: Ctx, input: z.infer<typeof appointm
   if (clash) throw invalid(`Choca con otra cita: "${clash.title}".`);
   const vehicle = input.vehicleId ? await db.vehicle.findUnique({ where: { id: input.vehicleId }, select: { branchId: true } }) : null;
   const a = await db.appointment.create({
-    data: { type: input.type, title: input.title, startAt, endAt, assignedToId, customerId: input.customerId, vehicleId: input.vehicleId, opportunityId: input.opportunityId, notes: input.notes, branchId: vehicle?.branchId ?? ctx.branchIds[0], createdById: ctx.userId },
+    data: { type: input.type, title: input.title, startAt, endAt, assignedToId, customerId: input.customerId, vehicleId: input.vehicleId, opportunityId: input.opportunityId, notes: input.notes, branchId: vehicle?.branchId ?? (await homeBranchId(db, ctx)), createdById: ctx.userId },
   });
   if (input.opportunityId && ["VISIT", "TEST_DRIVE"].includes(input.type)) {
     const o = await db.opportunity.findUnique({ where: { id: input.opportunityId } });
