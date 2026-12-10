@@ -24,6 +24,24 @@ async function assertNotEscalating(ctx: Ctx, roleIds: string[]) {
   if (missing) throw forbidden(`No puedes asignar un rol con permisos que tú no tienes (${missing.permissionKey}).`);
 }
 
+/**
+ * Solo se administra a usuarios cuyos permisos efectivos están contenidos en los propios:
+ * de lo contrario, cambiarle la contraseña o el correo equivaldría a apropiarse de su cuenta.
+ */
+async function assertCanManageUser(ctx: Ctx, targetId: string) {
+  if (targetId === ctx.userId) return;
+  // Permisos efectivos del usuario objetivo, esté activo o no (reactivarlo no debe saltarse la regla).
+  const u = await db.user.findUnique({ where: { id: targetId }, include: { roles: { include: { role: { include: { permissions: true } } } }, permissionOverrides: true } });
+  if (!u) throw notFound("Usuario");
+  const perms = new Set<string>(u.roles.flatMap((r) => r.role.permissions.map((p) => p.permissionKey)));
+  for (const o of u.permissionOverrides) {
+    if (o.granted) perms.add(o.permissionKey);
+    else perms.delete(o.permissionKey);
+  }
+  if ([...perms].some((p) => !ctx.permissions.has(p))) throw forbidden("Este usuario tiene permisos que tú no tienes; solo puede administrarlo alguien con un nivel igual o superior.");
+  if (u.allBranches && !ctx.allBranches) throw forbidden("Este usuario tiene acceso a todas las sucursales; no puedes administrarlo.");
+}
+
 export async function createUser(ctx: Ctx, input: z.infer<typeof userSchema>) {
   assertCan(ctx, "users.manage");
   if (!input.password) throw invalid("Indica una contraseña inicial.", { password: ["Obligatoria."] });
@@ -31,6 +49,8 @@ export async function createUser(ctx: Ctx, input: z.infer<typeof userSchema>) {
   if (weak) throw invalid(weak, { password: [weak] });
   if (!input.allBranches && !input.branchIds.length) throw invalid("Asigna al menos una sucursal o acceso a todas.");
   await assertNotEscalating(ctx, input.roleIds);
+  if (input.allBranches && !ctx.allBranches) throw forbidden("No puedes dar acceso a todas las sucursales.");
+  if (input.branchIds.some((b) => !ctx.allBranches && !ctx.branchIds.includes(b))) throw forbidden("No puedes dar acceso a una sucursal a la que tú no tienes acceso.");
   const email = input.email.toLowerCase();
   if (await db.user.findUnique({ where: { email } })) throw conflict("Ese correo ya está registrado.");
   const u = await db.user.create({
@@ -48,7 +68,11 @@ export async function updateUser(ctx: Ctx, id: string, input: z.infer<typeof use
   assertCan(ctx, "users.manage");
   const before = await db.user.findUnique({ where: { id }, include: { roles: true, branches: true } });
   if (!before) throw notFound("Usuario");
+  await assertCanManageUser(ctx, id);
   await assertNotEscalating(ctx, input.roleIds);
+  if (input.allBranches && !ctx.allBranches) throw forbidden("No puedes dar acceso a todas las sucursales.");
+  const foreign = input.branchIds.find((b) => !ctx.allBranches && !ctx.branchIds.includes(b));
+  if (foreign) throw forbidden("No puedes dar acceso a una sucursal a la que tú no tienes acceso.");
   if (id === ctx.userId && !input.roleIds.length) throw invalid("No puedes quitarte todos los roles.");
   await db.$transaction(async (tx) => {
     await tx.user.update({ where: { id }, data: { name: input.name, email: input.email.toLowerCase(), allBranches: input.allBranches } });
@@ -75,6 +99,7 @@ export async function setUserStatus(ctx: Ctx, id: string, status: "ACTIVE" | "LO
   if (id === ctx.userId) throw invalid("No puedes bloquear tu propio usuario.");
   const u = await db.user.findUnique({ where: { id } });
   if (!u) throw notFound("Usuario");
+  await assertCanManageUser(ctx, id);
   await db.$transaction(async (tx) => {
     await tx.user.update({ where: { id }, data: { status, failedLoginCount: 0, lockedUntil: null } });
     if (status !== "ACTIVE") await revokeAllSessions(tx, id);
@@ -84,6 +109,7 @@ export async function setUserStatus(ctx: Ctx, id: string, status: "ACTIVE" | "LO
 
 export async function revokeUserSessions(ctx: Ctx, id: string) {
   assertCan(ctx, "users.manage");
+  await assertCanManageUser(ctx, id);
   await revokeAllSessions(db, id);
   await audit(db, ctx, { action: "revoke_sessions", entity: "user", entityId: id });
 }
@@ -92,6 +118,7 @@ export async function revokeUserSessions(ctx: Ctx, id: string) {
 export async function setUserPermission(ctx: Ctx, userId: string, key: PermissionKey, granted: boolean | null) {
   assertCan(ctx, "roles.manage");
   if (!ALL_PERMISSIONS.includes(key)) throw invalid("Permiso desconocido.");
+  await assertCanManageUser(ctx, userId);
   if (granted && !ctx.permissions.has(key)) throw forbidden("No puedes conceder un permiso que no tienes.");
   if (granted === null) await db.userPermission.deleteMany({ where: { userId, permissionKey: key } });
   else await db.userPermission.upsert({ where: { userId_permissionKey: { userId, permissionKey: key } }, create: { userId, permissionKey: key, granted }, update: { granted } });

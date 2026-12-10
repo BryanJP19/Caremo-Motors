@@ -1,3 +1,4 @@
+import { erpPage } from "@/components/ui/page";
 import { requirePage } from "@/server/auth/next";
 import { getQuotation } from "@/server/modules/sales/service";
 import { db } from "@/server/db";
@@ -7,7 +8,7 @@ import { Rows, Sheet } from "../../doc-kit";
 
 export const metadata = { title: "Cotización" };
 
-export default async function QuotationDocument(props: { params: Promise<{ id: string }> }) {
+async function QuotationDocument(props: { params: Promise<{ id: string }> }) {
   const ctx = await requirePage("sales.read.own", "sales.read.all");
   const { id } = await props.params;
   const [q, company] = await Promise.all([getQuotation(ctx, id), db.companySettings.findUniqueOrThrow({ where: { id: 1 } })]);
@@ -30,3 +31,5 @@ export default async function QuotationDocument(props: { params: Promise<{ id: s
     </Sheet>
   );
 }
+
+export default erpPage(QuotationDocument);

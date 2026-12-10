@@ -1,3 +1,4 @@
+import { erpPage } from "@/components/ui/page";
 import { requirePage } from "@/server/auth/next";
 import { getSale } from "@/server/modules/sales/service";
 import { db } from "@/server/db";
@@ -7,7 +8,7 @@ import { Rows, Sheet } from "../../doc-kit";
 
 export const metadata = { title: "Documento de venta" };
 
-export default async function SaleDocument(props: { params: Promise<{ id: string }>; searchParams: Promise<{ recibo?: string }> }) {
+async function SaleDocument(props: { params: Promise<{ id: string }>; searchParams: Promise<{ recibo?: string }> }) {
   const ctx = await requirePage("sales.read.own", "sales.read.all");
   const [{ id }, { recibo }] = await Promise.all([props.params, props.searchParams]);
   const [s, company] = await Promise.all([getSale(ctx, id), db.companySettings.findUniqueOrThrow({ where: { id: 1 } })]);
@@ -39,3 +40,5 @@ export default async function SaleDocument(props: { params: Promise<{ id: string
     </Sheet>
   );
 }
+
+export default erpPage(SaleDocument);
