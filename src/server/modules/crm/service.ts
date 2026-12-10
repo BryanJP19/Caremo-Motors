@@ -92,7 +92,12 @@ export async function updateCustomer(ctx: Ctx, id: string, input: CustomerInput)
   assertCan(ctx, "customers.manage");
   await assertCustomerAccess(ctx, id);
   const before = await db.customer.findUniqueOrThrow({ where: { id } });
-  const { ownerId, ...rest } = customerData(input);
+  const { ownerId, ...data } = customerData(input);
+  // Sin permiso de datos personales el documento llega enmascarado u omitido: se conserva el guardado.
+  const { documentNumber, documentType, ...withoutDoc } = data;
+  const pii = can(ctx, "customers.pii");
+  const rest = pii ? { ...withoutDoc, documentNumber, documentType } : withoutDoc;
+  if (pii && documentNumber && (await findDuplicateCustomers(db, { documentNumber }, id)).length) throw invalid("Ya existe otro cliente con ese documento.");
   const after = await db.customer.update({ where: { id }, data: { ...rest, ...(ownerId && can(ctx, "leads.assign") ? { ownerId } : {}) } });
   await audit(db, ctx, { action: "update", entity: "customer", entityId: id, before, after });
   return after;
@@ -192,7 +197,7 @@ export async function createLead(ctx: Ctx | null, input: LeadInput) {
     const interest = vehicle ? `${vehicle.brand.name} ${vehicle.model.name} ${vehicle.year} (${vehicle.code})` : input.vehicleInterest;
     const opp = await tx.opportunity.create({
       data: {
-        title: `${input.fullName.trim()} · ${interest ?? "Interés general"}`,
+        title: `${input.fullName.trim()}, ${interest ?? "interés general"}`,
         customerId: customer.id, vehicleId: vehicle?.id, branchId, ownerId: assignedToId ?? customer.ownerId, source: input.source,
         amount: vehicle ? vehicle.listPrice : input.budget !== undefined ? fromCents(toCents(input.budget)) : null,
         probability: STAGE_PROBABILITY.NEW,
@@ -357,7 +362,7 @@ export async function createOpportunity(ctx: Ctx, input: z.infer<typeof opportun
   const vehicle = input.vehicleId ? await db.vehicle.findUnique({ where: { id: input.vehicleId }, include: { brand: true, model: true } }) : null;
   const o = await db.opportunity.create({
     data: {
-      title: input.title || `${customer.firstName} ${customer.lastName ?? ""} · ${vehicle ? `${vehicle.brand.name} ${vehicle.model.name} ${vehicle.year}` : "Interés general"}`.replace(/\s+/g, " "),
+      title: input.title || `${customer.firstName} ${customer.lastName ?? ""}, ${vehicle ? `${vehicle.brand.name} ${vehicle.model.name} ${vehicle.year}` : "interés general"}`.replace(/\s+/g, " "),
       customerId: customer.id, vehicleId: vehicle?.id, amount: vehicle?.listPrice ?? (input.amount !== undefined ? fromCents(toCents(input.amount)) : null),
       ownerId: customer.ownerId ?? ctx.userId, branchId: vehicle?.branchId ?? customer.branchId ?? ctx.branchIds[0], source: input.source,
       expectedCloseDate: input.expectedCloseDate ? new Date(`${input.expectedCloseDate}T12:00:00-04:00`) : null, probability: STAGE_PROBABILITY.NEW,

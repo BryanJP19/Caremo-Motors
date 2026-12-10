@@ -82,3 +82,10 @@ export function maskDocument(v: string | null | undefined) {
   if (clean.length <= 4) return "••••";
   return `${"•".repeat(Math.max(0, clean.length - 4))}${clean.slice(-4)}`;
 }
+
+/** Teléfono dominicano de 10 dígitos como (809) 555-0101; otros formatos se muestran tal cual. */
+export function phone(v: string | null | undefined) {
+  if (!v) return "—";
+  const d = v.replace(/\D/g, "");
+  return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : v;
+}
