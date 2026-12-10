@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/purity -- Server Component: se renderiza una vez por petición, la hora actual es intencional. */
 import { Panel, Badge } from "@/components/ui/kit";
 import { ActionForm, ActionButton, Checkbox, Field, Select, SubmitButton, TextArea } from "@/components/ui/form";
 import { ACTIVITY_TYPE, opts } from "@/lib/labels";

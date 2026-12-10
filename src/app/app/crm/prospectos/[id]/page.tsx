@@ -56,7 +56,7 @@ async function LeadPage(props: { params: Promise<{ id: string }> }) {
                 <Field name="note" label="Nota" hint="Obligatoria al descartar." />
                 <SubmitButton variant="secondary">Actualizar</SubmitButton>
               </ActionForm>
-              <p className="mt-2 text-[12px] text-muted">Pasa a "Convertido" automáticamente cuando se registra la venta.</p>
+              <p className="mt-2 text-[12px] text-muted">Pasa a «Convertido» automáticamente cuando se registra la venta.</p>
             </Panel>
           )}
           {team.length > 0 && !closed && (

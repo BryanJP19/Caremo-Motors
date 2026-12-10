@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/purity -- Server Component: se renderiza una vez por petición, la hora actual es intencional. */
 import Link from "next/link";
 import { erpPage } from "@/components/ui/page";
 import { requirePage } from "@/server/auth/next";

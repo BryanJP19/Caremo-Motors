@@ -95,7 +95,7 @@ export function PipelineBoard({ cards, stages, labels, move, canMove, alertDays 
           );
         })}
       </div>
-      <p className="text-[12px] text-muted">Arrastra las tarjetas o usa el selector de cada una. Una oportunidad pasa a "Venta ganada" al registrar su venta.</p>
+      <p className="text-[12px] text-muted">Arrastra las tarjetas o usa el selector de cada una. Una oportunidad pasa a «Venta ganada» al registrar su venta.</p>
 
       <dialog ref={dialog} className="m-auto w-full max-w-md rounded-[10px] border border-steel-200 p-0 backdrop:bg-ink/40" onClose={() => setLost(null)}>
         <form

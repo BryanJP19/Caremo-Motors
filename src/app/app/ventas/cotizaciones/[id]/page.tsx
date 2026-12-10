@@ -45,7 +45,7 @@ async function QuotationPage(props: { params: Promise<{ id: string }> }) {
           {q.notes && <p className="mt-3 whitespace-pre-line text-[13.5px]">{q.notes}</p>}
         </Panel>
         <Panel title="Envío al cliente">
-          <p className="text-[13.5px]">Genera el PDF con "Imprimir o guardar PDF" y compártelo por correo o WhatsApp. Al marcarla como enviada, la oportunidad avanza a "Cotización enviada".</p>
+          <p className="text-[13.5px]">Genera el PDF con «Imprimir o guardar PDF» y compártelo por correo o WhatsApp. Al marcarla como enviada, la oportunidad avanza a «Cotización enviada».</p>
           {q.customer.phone && <a className="btn btn-secondary mt-3" target="_blank" rel="noreferrer" href={`https://wa.me/1${q.customer.phone}?text=${encodeURIComponent(`Hola ${q.customer.firstName}, le comparto la cotización ${q.number} del ${q.vehicle.brand.name} ${q.vehicle.model.name} ${q.vehicle.year}.`)}`}>Abrir conversación de WhatsApp</a>}
         </Panel>
       </div>
