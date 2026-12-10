@@ -2,7 +2,8 @@ import "server-only";
 import { unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { getCtx } from "./auth/next";
+import { clientIp, getCtx } from "./auth/next";
+import { rateLimit } from "./rate-limit";
 import { AppError, normalizeError } from "./errors";
 import type { Ctx } from "./rbac/guard";
 
@@ -90,3 +91,35 @@ export const zs = {
   dateTime: z.string({ error: req }).regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/, "Fecha y hora no válidas."),
   bool: z.preprocess((v) => v === "on" || v === "true" || v === true, z.boolean()),
 };
+
+/**
+ * Server Action para formularios públicos (sin sesión).
+ * - Límite por IP y por formulario, persistido en PostgreSQL.
+ * - Campo trampa `website`: las personas no lo ven; si llega con contenido, se responde
+ *   como si todo hubiera ido bien y no se guarda nada (no se le da pista al bot).
+ */
+export function publicAction<S extends z.ZodType>(
+  key: string,
+  limit: { max: number; windowSeconds: number },
+  schema: S,
+  handler: (data: z.infer<S>, ip: string | null) => Promise<Result>,
+) {
+  return async (_prev: ActionState, formData: FormData): Promise<ActionState> => {
+    try {
+      const raw = formToObject(formData);
+      if (raw.website) return { ok: true, message: "Recibimos tu solicitud. Te contactaremos pronto.", ts: Date.now() };
+      const ip = await clientIp();
+      await rateLimit(`public:${key}:${ip ?? "unknown"}`, limit.max, limit.windowSeconds);
+      const parsed = schema.safeParse(raw);
+      if (!parsed.success) {
+        return { error: "Revisa los campos marcados.", fieldErrors: zodFieldErrors(parsed.error), ts: Date.now() };
+      }
+      const res = await handler(parsed.data, ip);
+      return { ok: true, message: res?.message, data: res?.data, ts: Date.now() };
+    } catch (err) {
+      unstable_rethrow(err);
+      const e = normalizeError(err);
+      return { error: e.message, fieldErrors: e.fieldErrors, ts: Date.now() };
+    }
+  };
+}

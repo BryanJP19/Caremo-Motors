@@ -167,6 +167,7 @@ export const leadSchema = z.object({
   source: z.enum(["WEBSITE", "WHATSAPP", "SOCIAL", "CALL", "WALK_IN", "REFERRAL", "CAMPAIGN", "OTHER"]),
   campaignCode: z.string().max(60).optional(),
   message: z.string().max(2000).optional(),
+  marketingConsent: z.boolean().optional(),
   assignedToId: z.string().optional(),
   branchId: z.string().optional(),
 }).refine((d) => d.phone || d.email, { message: "Indica un teléfono o un correo.", path: ["phone"] });
@@ -187,12 +188,16 @@ export async function createLead(ctx: Ctx | null, input: LeadInput) {
 
     const [first, ...rest] = input.fullName.trim().split(/\s+/);
     const dups = await findDuplicateCustomers(tx, input);
+    // El consentimiento solo se otorga desde aquí, nunca se retira: retirarlo es una acción explícita del cliente.
     const customer = dups[0]
-      ? await tx.customer.findUniqueOrThrow({ where: { id: dups[0].id } })
+      ? input.marketingConsent
+        ? await tx.customer.update({ where: { id: dups[0].id }, data: { marketingConsent: true } })
+        : await tx.customer.findUniqueOrThrow({ where: { id: dups[0].id } })
       : await tx.customer.create({
           data: {
             firstName: first, lastName: rest.join(" ") || null, phone: normalizePhone(input.phone) || null, email: normEmail(input.email),
             preferredContact: input.preferredContact, source: input.source, branchId, ownerId: assignedToId,
+            marketingConsent: input.marketingConsent ?? false,
           },
         });
     const interest = vehicle ? `${vehicle.brand.name} ${vehicle.model.name} ${vehicle.year} (${vehicle.code})` : input.vehicleInterest;

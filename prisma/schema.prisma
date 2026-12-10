@@ -125,6 +125,7 @@ model User {
   notificationPrefs   NotificationPreference[]
 
   assignedLeads       Lead[]          @relation("LeadAssignee")
+  blogPosts           BlogPost[]      @relation("BlogAuthor")
   ownedCustomers      Customer[]      @relation("CustomerOwner")
   ownedOpportunities  Opportunity[]   @relation("OpportunityOwner")
   activities          Activity[]      @relation("ActivityOwner")
@@ -1674,4 +1675,26 @@ model AutomationLog {
 
   @@index([ruleId, createdAt])
   @@map("automation_logs")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Sitio web: blog
+// ─────────────────────────────────────────────────────────────
+model BlogPost {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  title       String
+  excerpt     String?
+  body        String
+  coverUrl    String?
+  published   Boolean   @default(false)
+  publishedAt DateTime?
+  authorId    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  author User? @relation("BlogAuthor", fields: [authorId], references: [id])
+
+  @@index([published, publishedAt])
+  @@map("blog_posts")
 }

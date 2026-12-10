@@ -26,7 +26,7 @@ async function MarketingPage() {
   return (
     <>
       <PageHeader title="Marketing" description="Campañas y promociones medidas con los prospectos y ventas reales que generan. Los prospectos se atribuyen cuando llegan por el enlace de la campaña."
-        actions={exportable && <Link href="/app/reportes/segmento" className="btn btn-secondary">Segmento con consentimiento</Link>} />
+        actions={<><Link href="/app/marketing/blog" className="btn btn-secondary">Blog del sitio</Link>{exportable && <Link href="/app/reportes/segmento" className="btn btn-secondary">Segmento con consentimiento</Link>}</>} />
       <div className="grid gap-5 xl:grid-cols-[1fr_380px]">
         <div>
           {rows.length === 0 ? <Empty title="Aún no hay campañas">Crea una campaña y comparte su enlace en tus anuncios para medir cuántos prospectos y ventas trae.</Empty> : (
