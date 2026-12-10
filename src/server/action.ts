@@ -1,5 +1,6 @@
 import "server-only";
 import { unstable_rethrow } from "next/navigation";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getCtx } from "./auth/next";
 import { AppError, normalizeError } from "./errors";
@@ -58,6 +59,8 @@ export function action<S extends z.ZodType>(schema: S, handler: (ctx: Ctx, data:
         return { error: "Revisa los campos marcados.", fieldErrors: zodFieldErrors(parsed.error), ts: Date.now() };
       }
       const res = await handler(ctx, parsed.data);
+      // Todos los datos del ERP son dinámicos: tras una mutación se invalidan las vistas en caché del cliente.
+      revalidatePath("/", "layout");
       return { ok: true, message: res?.message, data: res?.data, ts: Date.now() };
     } catch (err) {
       unstable_rethrow(err); // deja pasar redirect()/notFound()

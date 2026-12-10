@@ -1,3 +1,4 @@
+import { VEHICLE_STATUS } from "@/lib/labels";
 import { z } from "zod";
 import { db, type Tx } from "../../db";
 import { audit } from "../../audit";
@@ -33,7 +34,7 @@ export async function reserveVehicle(ctx: Ctx, input: z.infer<typeof reservation
   const res = await db.$transaction(async (tx) => {
     const v = await lockVehicle(tx, input.vehicleId);
     assertBranch(ctx, v.branchId);
-    if (!SELLABLE.includes(v.status)) throw conflict(`El vehículo no está disponible para reservar (estado: ${v.status}).`);
+    if (!SELLABLE.includes(v.status)) throw conflict(`El vehículo no está disponible para reservar (estado: ${VEHICLE_STATUS[v.status].toLowerCase()}).`);
     const hours = input.hours ?? settings.reservationHours;
     const r = await tx.vehicleReservation.create({
       data: {

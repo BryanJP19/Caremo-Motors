@@ -1,3 +1,5 @@
+import { VEHICLE_STATUS } from "@/lib/labels";
+import { money } from "@/lib/format";
 import { z } from "zod";
 import { db, type Tx } from "../../db";
 import { audit } from "../../audit";
@@ -142,7 +144,7 @@ export async function changeVehicleStatus(ctx: Ctx, id: string, to: VehicleStatu
     if (!v) throw notFound("Vehículo");
     assertBranch(ctx, v.branchId);
     if (!MANUAL_TRANSITIONS[v.status].includes(to)) {
-      throw invalid(`No se puede pasar de "${v.status}" a "${to}" manualmente. Las reservas, ventas y entregas cambian el estado automáticamente.`);
+      throw invalid(`No se puede pasar de "${VEHICLE_STATUS[v.status]}" a "${VEHICLE_STATUS[to]}" manualmente. Las reservas, ventas y entregas cambian el estado automáticamente.`);
     }
     const receivedNow = !v.receivedAt && ["RECEIVED", "IN_INSPECTION", "IN_REPAIR", "READY_FOR_SALE", "AVAILABLE"].includes(to);
     // Escritura condicionada al estado leído: evita carreras con una reserva o venta simultánea.
@@ -163,7 +165,7 @@ export async function changeVehiclePrice(ctx: Ctx, id: string, newPrice: number,
     const price = fromCents(toCents(newPrice));
     if (toCents(v.listPrice) !== toCents(newPrice)) {
       await tx.vehiclePriceHistory.create({ data: { vehicleId: id, oldPrice: v.listPrice, newPrice: price, reason, changedById: ctx.userId } });
-      await tx.inventoryMovement.create({ data: { vehicleId: id, type: "PRICE_CHANGE", userId: ctx.userId, note: `${v.listPrice} → ${price}${reason ? ` · ${reason}` : ""}` } });
+      await tx.inventoryMovement.create({ data: { vehicleId: id, type: "PRICE_CHANGE", userId: ctx.userId, note: `${money(v.listPrice)} a ${money(price)}${reason ? `. ${reason}` : ""}` } });
     }
     await tx.vehicle.update({ where: { id }, data: { listPrice: price, minPrice: minPrice !== undefined ? fromCents(toCents(minPrice)) : null } });
     await audit(tx, ctx, { action: "price_change", entity: "vehicle", entityId: id, branchId: v.branchId, before: { listPrice: v.listPrice, minPrice: v.minPrice }, after: { listPrice: price, minPrice, reason } });

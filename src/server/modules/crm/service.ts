@@ -77,7 +77,7 @@ export async function createCustomer(ctx: Ctx, input: CustomerInput, opts: { all
   return c;
 }
 
-function customerScope(ctx: Ctx): Prisma.CustomerWhereInput {
+export function customerScope(ctx: Ctx): Prisma.CustomerWhereInput {
   const own = requireScope(ownershipScope(ctx, "customers.read.all", "customers.read.own", "ownerId"));
   if (Object.keys(own).length) return own;
   return ctx.allBranches ? {} : { OR: [{ branchId: { in: ctx.branchIds } }, { branchId: null }] };

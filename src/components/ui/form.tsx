@@ -43,7 +43,7 @@ export function ActionForm({
 
   return (
     <FormStateCtx.Provider value={state}>
-      <form ref={ref} action={formAction} className={className} id={id} noValidate>
+      <form ref={ref} action={formAction} id={id} noValidate>
         {state?.error && (
           <div role="alert" className="mb-4 rounded-[var(--radius-ctl)] border border-signal/30 bg-signal-50 px-3 py-2 text-[13px] text-signal">
             {state.error}
@@ -54,7 +54,7 @@ export function ActionForm({
             {state.message || successMessage}
           </div>
         )}
-        {children}
+        <div className={className}>{children}</div>
       </form>
     </FormStateCtx.Provider>
   );

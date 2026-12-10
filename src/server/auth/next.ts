@@ -1,3 +1,4 @@
+import { cache } from "react";
 import "server-only";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -32,11 +33,12 @@ export async function getSessionToken() {
 }
 
 /** Contexto del usuario autenticado o null. */
-export async function getCtx(): Promise<Ctx | null> {
+// cache(): una sola validación de sesión por petición aunque la pidan layout, cabecera y página.
+export const getCtx = cache(async (): Promise<Ctx | null> => {
   const userId = await validateSession(await getSessionToken());
   if (!userId) return null;
   return buildCtx(userId, await clientIp());
-}
+});
 
 /** Para páginas del ERP: redirige al login si no hay sesión válida. */
 export async function requireCtx(): Promise<Ctx> {

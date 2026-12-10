@@ -1,3 +1,4 @@
+import { VEHICLE_STATUS } from "@/lib/labels";
 import { z } from "zod";
 import { db, type Tx } from "../../db";
 import { audit } from "../../audit";
@@ -129,7 +130,7 @@ export async function createSale(ctx: Ctx, input: z.infer<typeof saleSchema>) {
     if (v.status === "RESERVED") {
       if (!activeRes || activeRes.customerId !== input.customerId) throw conflict("El vehículo está reservado para otro cliente.");
     } else if (!SELLABLE.includes(v.status)) {
-      throw conflict(`El vehículo no está disponible para la venta (estado: ${v.status}).`);
+      throw conflict(`El vehículo no está disponible para la venta (estado: ${VEHICLE_STATUS[v.status].toLowerCase()}).`);
     }
     let b;
     try { b = priceBreakdown(input.price, input.discount, settings.defaultTaxRate.toString()); } catch (e) { throw invalid((e as Error).message); }

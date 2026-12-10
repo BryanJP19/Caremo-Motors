@@ -1,3 +1,4 @@
+import { erpPage } from "@/components/ui/page";
 import Link from "next/link";
 import { requirePage } from "@/server/auth/next";
 import { can } from "@/server/rbac/guard";
@@ -12,7 +13,7 @@ import { PeriodFilter, readPeriod } from "./period-filter";
 
 export const metadata = { title: "Dashboard" };
 
-export default async function DashboardPage(props: { searchParams: Promise<Record<string, string | undefined>> }) {
+async function DashboardPage(props: { searchParams: Promise<Record<string, string | undefined>> }) {
   const ctx = await requirePage("dashboard.view");
   const sp = await props.searchParams;
   const { period, from, to } = readPeriod(sp);
@@ -130,3 +131,5 @@ export default async function DashboardPage(props: { searchParams: Promise<Recor
     </>
   );
 }
+
+export default erpPage(DashboardPage);
