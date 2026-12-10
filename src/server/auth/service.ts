@@ -3,6 +3,8 @@ import { hash, verify } from "@node-rs/argon2";
 import { db, type DbOrTx } from "../db";
 import { AppError } from "../errors";
 import type { Ctx } from "../rbac/guard";
+import { validatePasswordStrength } from "@/lib/password";
+export { PASSWORD_RULES, validatePasswordStrength } from "@/lib/password";
 import { audit } from "../audit";
 import { rateLimit } from "../rate-limit";
 
@@ -11,13 +13,6 @@ export const SESSION_ABSOLUTE_MS = 7 * 24 * 60 * 60 * 1000; // 7 días máximo
 export const MAX_FAILED_LOGINS = 5;
 export const LOCK_MINUTES = 15;
 
-export const PASSWORD_RULES = "Mínimo 10 caracteres, con mayúsculas, minúsculas y números.";
-
-export function validatePasswordStrength(pw: string): string | null {
-  if (pw.length < 10) return PASSWORD_RULES;
-  if (!/[a-z]/.test(pw) || !/[A-Z]/.test(pw) || !/\d/.test(pw)) return PASSWORD_RULES;
-  return null;
-}
 
 export function hashPassword(pw: string) {
   return hash(pw, { memoryCost: 19456, timeCost: 2, parallelism: 1 });
