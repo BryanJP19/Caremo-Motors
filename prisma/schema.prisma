@@ -1,0 +1,1677 @@
+// CAREMO MOTORS ERP + CRM — modelo de datos relacional (PostgreSQL)
+//
+// Convenciones:
+// - Tablas en snake_case plural (@@map), modelos en PascalCase.
+// - Importes monetarios en Decimal(14,2), moneda base DOP.
+// - Nada con valor histórico se borra físicamente: se usan estados,
+//   anulaciones (voidedAt / cancelledAt) y registros de auditoría.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────
+// Empresa, sucursales y configuración
+// ─────────────────────────────────────────────────────────────
+
+model CompanySettings {
+  id                    Int      @id @default(1)
+  legalName             String   @default("CAREMO MOTORS")
+  tradeName             String   @default("CAREMO MOTORS")
+  rnc                   String?
+  phone                 String?
+  email                 String?
+  address               String?
+  country               String   @default("DO")
+  currency              String   @default("DOP")
+  currencySymbol        String   @default("RD$")
+  locale                String   @default("es-DO")
+  timezone              String   @default("America/Santo_Domingo")
+  dateFormat            String   @default("DD/MM/YYYY")
+  // ITBIS u otros impuestos: configurable, 0 hasta que se definan las reglas fiscales verificadas.
+  defaultTaxRate        Decimal  @default(0) @db.Decimal(5, 2)
+  purchaseApprovalLimit Decimal  @default(1500000) @db.Decimal(14, 2)
+  maxDiscountPctNoAuth  Decimal  @default(5) @db.Decimal(5, 2)
+  reservationHours      Int      @default(72)
+  staleInventoryDays    Int      @default(90)
+  followUpAlertDays     Int      @default(3)
+  defaultCommissionPct  Decimal  @default(2) @db.Decimal(5, 2)
+  updatedAt             DateTime @updatedAt
+
+  @@map("company_settings")
+}
+
+model DocumentSequence {
+  key        String   @id // QUOTATION, SALE, RECEIPT, PURCHASE, MAINTENANCE, INTERNAL_INVOICE
+  prefix     String
+  nextNumber Int      @default(1)
+  padding    Int      @default(6)
+  updatedAt  DateTime @updatedAt
+
+  @@map("document_sequences")
+}
+
+model Branch {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  address   String?
+  city      String?
+  phone     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users          UserBranch[]
+  employees      Employee[]
+  vehicles       Vehicle[]
+  leads          Lead[]
+  customers      Customer[]
+  opportunities  Opportunity[]
+  quotations     Quotation[]
+  sales          Sale[]
+  purchases      Purchase[]
+  cashRegisters  CashRegister[]
+  bankAccounts   BankAccount[]
+  transactions   Transaction[]
+  expenses       Expense[]
+  appointments   Appointment[]
+  maintenance    MaintenanceOrder[]
+  financing      FinancingRequest[]
+  movementsFrom  InventoryMovement[] @relation("MovementFromBranch")
+  movementsTo    InventoryMovement[] @relation("MovementToBranch")
+
+  @@map("branches")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Usuarios, roles, permisos, sesiones y auditoría
+// ─────────────────────────────────────────────────────────────
+
+enum UserStatus {
+  ACTIVE
+  LOCKED
+  DISABLED
+}
+
+model User {
+  id                 String     @id @default(cuid())
+  email              String     @unique
+  name               String
+  passwordHash       String
+  status             UserStatus @default(ACTIVE)
+  allBranches        Boolean    @default(false)
+  failedLoginCount   Int        @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  passwordChangedAt  DateTime?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  roles               UserRole[]
+  permissionOverrides UserPermission[]
+  branches            UserBranch[]
+  sessions            Session[]
+  resetTokens         PasswordResetToken[]
+  loginEvents         LoginEvent[]
+  auditLogs           AuditLog[]
+  employee            Employee?
+  notifications       Notification[]
+  notificationPrefs   NotificationPreference[]
+
+  assignedLeads       Lead[]          @relation("LeadAssignee")
+  ownedCustomers      Customer[]      @relation("CustomerOwner")
+  ownedOpportunities  Opportunity[]   @relation("OpportunityOwner")
+  activities          Activity[]      @relation("ActivityOwner")
+  createdActivities   Activity[]      @relation("ActivityCreator")
+  quotations          Quotation[]     @relation("QuotationSeller")
+  sales               Sale[]          @relation("SaleSeller")
+  assignedTasks       Task[]          @relation("TaskAssignee")
+  createdTasks        Task[]          @relation("TaskCreator")
+  appointments        Appointment[]   @relation("AppointmentAssignee")
+  commissions         Commission[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  name        String
+  description String?
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  key         String @id // p.ej. "vehicles.read", "vehicles.costs.read"
+  module      String
+  description String
+
+  roles RolePermission[]
+  users UserPermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId        String
+  permissionKey String
+  role          Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([roleId, permissionKey])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+// Ajustes individuales: granted=true concede, granted=false revoca aunque el rol lo tenga.
+model UserPermission {
+  userId        String
+  permissionKey String
+  granted       Boolean
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([userId, permissionKey])
+  @@map("user_permissions")
+}
+
+model UserBranch {
+  userId   String
+  branchId String
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@id([userId, branchId])
+  @@map("user_branches")
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  userId     String
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_reset_tokens")
+}
+
+model LoginEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  email     String
+  success   Boolean
+  reason    String?
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([email, createdAt])
+  @@map("login_events")
+}
+
+model RateLimitBucket {
+  key       String   @id
+  count     Int
+  resetAt   DateTime
+
+  @@map("rate_limit_buckets")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String // create, update, status_change, void, cancel, login, permission_change...
+  entity    String
+  entityId  String?
+  branchId  String?
+  summary   String?
+  before    Json?
+  after     Json?
+  ip        String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Recursos humanos
+// ─────────────────────────────────────────────────────────────
+
+model Department {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  createdAt DateTime   @default(now())
+  employees Employee[]
+
+  @@map("departments")
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  ON_LEAVE
+  TERMINATED
+}
+
+model Employee {
+  id             String         @id @default(cuid())
+  userId         String?        @unique
+  branchId       String
+  departmentId   String?
+  firstName      String
+  lastName       String
+  documentId     String?        @unique // cédula
+  email          String?
+  phone          String?
+  position       String
+  hireDate       DateTime?
+  contractType   String?
+  commissionPct  Decimal?       @db.Decimal(5, 2)
+  status         EmployeeStatus @default(ACTIVE)
+  notes          String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  user       User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  branch     Branch          @relation(fields: [branchId], references: [id])
+  department Department?     @relation(fields: [departmentId], references: [id])
+  leaves     LeaveRequest[]
+  goals      SalesGoal[]
+
+  @@map("employees")
+}
+
+enum LeaveType {
+  VACATION
+  PERMISSION
+  SICK
+  OTHER
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model LeaveRequest {
+  id         String         @id @default(cuid())
+  employeeId String
+  type       LeaveType
+  startDate  DateTime
+  endDate    DateTime
+  reason     String?
+  status     ApprovalStatus @default(PENDING)
+  decidedById String?
+  decidedAt  DateTime?
+  createdAt  DateTime       @default(now())
+  employee   Employee       @relation(fields: [employeeId], references: [id])
+
+  @@map("leave_requests")
+}
+
+model SalesGoal {
+  id          String   @id @default(cuid())
+  employeeId  String
+  year        Int
+  month       Int
+  unitsTarget Int      @default(0)
+  amountTarget Decimal @default(0) @db.Decimal(14, 2)
+  employee    Employee @relation(fields: [employeeId], references: [id])
+
+  @@unique([employeeId, year, month])
+  @@map("sales_goals")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Inventario automotriz
+// ─────────────────────────────────────────────────────────────
+
+model VehicleBrand {
+  id        String         @id @default(cuid())
+  name      String         @unique
+  models    VehicleModel[]
+  vehicles  Vehicle[]
+  purchases Purchase[]
+
+  @@map("vehicle_brands")
+}
+
+model VehicleModel {
+  id        String       @id @default(cuid())
+  brandId   String
+  name      String
+  brand     VehicleBrand @relation(fields: [brandId], references: [id])
+  vehicles  Vehicle[]
+  purchases Purchase[]
+
+  @@unique([brandId, name])
+  @@map("vehicle_models")
+}
+
+enum VehicleStatus {
+  ACQUISITION_IN_PROGRESS
+  ACQUIRED
+  IN_TRANSIT
+  RECEIVED
+  IN_INSPECTION
+  IN_REPAIR
+  READY_FOR_SALE
+  AVAILABLE
+  RESERVED
+  IN_NEGOTIATION
+  SOLD
+  DELIVERED
+  WITHDRAWN
+}
+
+enum VehicleCondition {
+  NEW
+  USED
+  CERTIFIED
+}
+
+model Vehicle {
+  id           String           @id @default(cuid())
+  code         String           @unique
+  vin          String           @unique
+  slug         String           @unique
+  brandId      String
+  modelId      String
+  year         Int
+  version      String?
+  bodyType     String // SEDAN, SUV, PICKUP, HATCHBACK, COUPE, VAN, MINIVAN, CONVERTIBLE, OTHER
+  mileage      Int              @default(0)
+  fuel         String // GASOLINE, DIESEL, HYBRID, ELECTRIC, LPG
+  transmission String // AUTOMATIC, MANUAL, CVT
+  engineCc     Int?
+  colorExt     String?
+  colorInt     String?
+  drivetrain   String? // FWD, RWD, AWD, 4WD
+  doors        Int?
+  condition    VehicleCondition @default(USED)
+  description  String?
+  videoUrl     String?
+  status       VehicleStatus    @default(ACQUISITION_IN_PROGRESS)
+  branchId     String
+  published    Boolean          @default(false)
+  featured     Boolean          @default(false)
+  listPrice    Decimal          @default(0) @db.Decimal(14, 2)
+  minPrice     Decimal?         @db.Decimal(14, 2)
+  totalCost    Decimal          @default(0) @db.Decimal(14, 2) // suma de vehicle_costs no anulados
+  receivedAt   DateTime?
+  soldAt       DateTime?
+  deliveredAt  DateTime?
+  createdById  String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  brand          VehicleBrand          @relation(fields: [brandId], references: [id])
+  model          VehicleModel          @relation(fields: [modelId], references: [id])
+  branch         Branch                @relation(fields: [branchId], references: [id])
+  images         VehicleImage[]
+  documents      VehicleDocument[]
+  costs          VehicleCost[]
+  priceHistory   VehiclePriceHistory[]
+  movements      InventoryMovement[]
+  reservations   VehicleReservation[]
+  leads          Lead[]
+  opportunities  Opportunity[]
+  quotations     Quotation[]
+  sales          Sale[]
+  purchase       Purchase?
+  maintenance    MaintenanceOrder[]
+  expenses       Expense[]
+  financing      FinancingRequest[]
+  appointments   Appointment[]
+
+  @@index([status])
+  @@index([branchId, status])
+  @@map("vehicles")
+}
+
+model VehicleImage {
+  id         String   @id @default(cuid())
+  vehicleId  String
+  url        String
+  storageKey String
+  sortOrder  Int      @default(0)
+  isCover    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  vehicle    Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@map("vehicle_images")
+}
+
+model VehicleDocument {
+  id           String   @id @default(cuid())
+  vehicleId    String
+  type         String // TITLE, CUSTOMS, INSPECTION, INVOICE, INSURANCE, OTHER
+  name         String
+  storageKey   String
+  mimeType     String?
+  sizeBytes    Int?
+  uploadedById String?
+  createdAt    DateTime @default(now())
+  vehicle      Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@map("vehicle_documents")
+}
+
+enum CostCategory {
+  ACQUISITION
+  TRANSPORT
+  CUSTOMS
+  TAXES
+  REPAIR
+  PREPARATION
+  OTHER
+}
+
+model VehicleCost {
+  id                 String       @id @default(cuid())
+  vehicleId          String
+  category           CostCategory
+  description        String
+  amount             Decimal      @db.Decimal(14, 2)
+  date               DateTime     @default(now())
+  supplierId         String?
+  purchaseCostId     String?      @unique
+  maintenanceOrderId String?
+  expenseId          String?      @unique
+  createdById        String?
+  voidedAt           DateTime?
+  voidReason         String?
+  createdAt          DateTime     @default(now())
+
+  vehicle          Vehicle           @relation(fields: [vehicleId], references: [id])
+  supplier         Supplier?         @relation(fields: [supplierId], references: [id])
+  purchaseCost     PurchaseCost?     @relation(fields: [purchaseCostId], references: [id])
+  maintenanceOrder MaintenanceOrder? @relation(fields: [maintenanceOrderId], references: [id])
+  expense          Expense?          @relation(fields: [expenseId], references: [id])
+
+  @@index([vehicleId])
+  @@map("vehicle_costs")
+}
+
+model VehiclePriceHistory {
+  id          String   @id @default(cuid())
+  vehicleId   String
+  oldPrice    Decimal  @db.Decimal(14, 2)
+  newPrice    Decimal  @db.Decimal(14, 2)
+  reason      String?
+  changedById String?
+  createdAt   DateTime @default(now())
+  vehicle     Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+
+  @@map("vehicle_price_history")
+}
+
+enum MovementType {
+  CREATED
+  STATUS_CHANGE
+  TRANSFER
+  RESERVED
+  RESERVATION_RELEASED
+  SOLD
+  SALE_CANCELLED
+  DELIVERED
+  PRICE_CHANGE
+  WITHDRAWN
+}
+
+model InventoryMovement {
+  id           String         @id @default(cuid())
+  vehicleId    String
+  type         MovementType
+  fromStatus   VehicleStatus?
+  toStatus     VehicleStatus?
+  fromBranchId String?
+  toBranchId   String?
+  note         String?
+  userId       String?
+  createdAt    DateTime       @default(now())
+
+  vehicle    Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  fromBranch Branch? @relation("MovementFromBranch", fields: [fromBranchId], references: [id])
+  toBranch   Branch? @relation("MovementToBranch", fields: [toBranchId], references: [id])
+
+  @@index([vehicleId, createdAt])
+  @@map("inventory_movements")
+}
+
+enum ReservationStatus {
+  ACTIVE
+  CONVERTED
+  EXPIRED
+  CANCELLED
+}
+
+model VehicleReservation {
+  id            String            @id @default(cuid())
+  vehicleId     String
+  customerId    String
+  opportunityId String?
+  saleId        String?           @unique
+  deposit       Decimal           @default(0) @db.Decimal(14, 2)
+  expiresAt     DateTime
+  status        ReservationStatus @default(ACTIVE)
+  notes         String?
+  previousStatus VehicleStatus?
+  createdById   String?
+  createdAt     DateTime          @default(now())
+  closedAt      DateTime?
+
+  vehicle     Vehicle      @relation(fields: [vehicleId], references: [id])
+  customer    Customer     @relation(fields: [customerId], references: [id])
+  opportunity Opportunity? @relation(fields: [opportunityId], references: [id])
+  sale        Sale?        @relation(fields: [saleId], references: [id])
+
+  @@index([vehicleId, status])
+  @@map("vehicle_reservations")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Proveedores y adquisiciones
+// ─────────────────────────────────────────────────────────────
+
+enum SupplierType {
+  DEALER
+  AUCTION
+  INDIVIDUAL
+  IMPORTER
+  WORKSHOP
+  PARTS
+  SERVICES
+  OTHER
+}
+
+model Supplier {
+  id          String       @id @default(cuid())
+  type        SupplierType
+  name        String
+  taxId       String?      @unique // RNC o cédula
+  email       String?
+  phone       String?
+  address     String?
+  country     String?      @default("DO")
+  services    String?
+  rating      Int?
+  notes       String?
+  active      Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  contacts       SupplierContact[]
+  purchases      Purchase[]
+  purchaseOrders PurchaseOrder[]
+  payables       AccountPayable[]
+  expenses       Expense[]
+  vehicleCosts   VehicleCost[]
+  maintenance    MaintenanceOrder[]
+
+  @@map("suppliers")
+}
+
+model SupplierContact {
+  id         String   @id @default(cuid())
+  supplierId String
+  name       String
+  role       String?
+  phone      String?
+  email      String?
+  supplier   Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@map("supplier_contacts")
+}
+
+enum PurchaseStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  RECEIVED
+  CANCELLED
+}
+
+// Expediente de adquisición de un vehículo.
+model Purchase {
+  id              String         @id @default(cuid())
+  number          String         @unique
+  supplierId      String
+  branchId        String
+  status          PurchaseStatus @default(DRAFT)
+  brandId         String
+  modelId         String
+  year            Int
+  vin             String
+  version         String?
+  mileage         Int?
+  colorExt        String?
+  condition       VehicleCondition @default(USED)
+  askingPrice     Decimal?       @db.Decimal(14, 2)
+  offeredPrice    Decimal?       @db.Decimal(14, 2)
+  agreedPrice     Decimal        @db.Decimal(14, 2)
+  evaluation      String?
+  requestedById   String?
+  approvedById    String?
+  approvedAt      DateTime?
+  rejectionReason String?
+  receivedAt      DateTime?
+  vehicleId       String?        @unique
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  supplier Supplier         @relation(fields: [supplierId], references: [id])
+  branch   Branch           @relation(fields: [branchId], references: [id])
+  brand    VehicleBrand     @relation(fields: [brandId], references: [id])
+  model    VehicleModel     @relation(fields: [modelId], references: [id])
+  vehicle  Vehicle?         @relation(fields: [vehicleId], references: [id])
+  costs    PurchaseCost[]
+  payables AccountPayable[]
+
+  @@map("purchases")
+}
+
+model PurchaseCost {
+  id          String       @id @default(cuid())
+  purchaseId  String
+  category    CostCategory
+  description String
+  amount      Decimal      @db.Decimal(14, 2)
+  createdAt   DateTime     @default(now())
+  purchase    Purchase     @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  vehicleCost VehicleCost?
+
+  @@map("purchase_costs")
+}
+
+// Órdenes de compra de repuestos/servicios (no vehículos).
+model PurchaseOrder {
+  id          String         @id @default(cuid())
+  number      String         @unique
+  supplierId  String
+  status      ApprovalStatus @default(PENDING)
+  description String
+  total       Decimal        @db.Decimal(14, 2)
+  createdById String?
+  createdAt   DateTime       @default(now())
+  supplier    Supplier       @relation(fields: [supplierId], references: [id])
+
+  @@map("purchase_orders")
+}
+
+// ─────────────────────────────────────────────────────────────
+// CRM
+// ─────────────────────────────────────────────────────────────
+
+enum LeadSource {
+  WEBSITE
+  WHATSAPP
+  SOCIAL
+  CALL
+  WALK_IN
+  REFERRAL
+  CAMPAIGN
+  OTHER
+}
+
+enum ContactMethod {
+  PHONE
+  WHATSAPP
+  EMAIL
+  IN_PERSON
+}
+
+enum CustomerType {
+  PERSON
+  COMPANY
+}
+
+model Customer {
+  id               String         @id @default(cuid())
+  type             CustomerType   @default(PERSON)
+  firstName        String
+  lastName         String?
+  companyName      String?
+  documentType     String? // CEDULA, PASSPORT, RNC
+  documentNumber   String?        @unique
+  email            String?
+  phone            String?
+  phoneAlt         String?
+  address          String?
+  city             String?
+  province         String?
+  birthDate        DateTime?
+  preferredContact ContactMethod?
+  source           LeadSource?
+  ownerId          String?
+  branchId         String?
+  notes            String?
+  marketingConsent Boolean        @default(false)
+  archivedAt       DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  owner          User?                @relation("CustomerOwner", fields: [ownerId], references: [id])
+  branch         Branch?              @relation(fields: [branchId], references: [id])
+  leads          Lead[]
+  opportunities  Opportunity[]
+  activities     Activity[]
+  communications Communication[]
+  quotations     Quotation[]
+  sales          Sale[]
+  reservations   VehicleReservation[]
+  financing      FinancingRequest[]
+  receivables    AccountReceivable[]
+  appointments   Appointment[]
+
+  @@index([phone])
+  @@index([email])
+  @@map("customers")
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CONVERTED
+  DISQUALIFIED
+}
+
+model Lead {
+  id               String         @id @default(cuid())
+  fullName         String
+  phone            String?
+  email            String?
+  vehicleId        String?
+  vehicleInterest  String?
+  budget           Decimal?       @db.Decimal(14, 2)
+  preferredContact ContactMethod?
+  source           LeadSource
+  campaignId       String?
+  message          String?
+  status           LeadStatus     @default(NEW)
+  assignedToId     String?
+  branchId         String?
+  customerId       String?
+  opportunityId    String?        @unique
+  lastContactAt    DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  vehicle     Vehicle?     @relation(fields: [vehicleId], references: [id])
+  campaign    Campaign?    @relation(fields: [campaignId], references: [id])
+  assignedTo  User?        @relation("LeadAssignee", fields: [assignedToId], references: [id])
+  branch      Branch?      @relation(fields: [branchId], references: [id])
+  customer    Customer?    @relation(fields: [customerId], references: [id])
+  opportunity Opportunity? @relation(fields: [opportunityId], references: [id])
+  activities  Activity[]
+  communications Communication[]
+
+  @@index([status, createdAt])
+  @@map("leads")
+}
+
+enum OpportunityStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  INTERESTED
+  VISIT_SCHEDULED
+  TEST_DRIVE
+  QUOTE_SENT
+  NEGOTIATION
+  WON
+  LOST
+}
+
+model Opportunity {
+  id                String           @id @default(cuid())
+  title             String
+  customerId        String
+  vehicleId         String?
+  stage             OpportunityStage @default(NEW)
+  amount            Decimal?         @db.Decimal(14, 2)
+  probability       Int              @default(10)
+  ownerId           String?
+  branchId          String?
+  source            LeadSource?
+  expectedCloseDate DateTime?
+  lostReason        String?
+  closedAt          DateTime?
+  lastActivityAt    DateTime         @default(now())
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  customer     Customer                  @relation(fields: [customerId], references: [id])
+  vehicle      Vehicle?                  @relation(fields: [vehicleId], references: [id])
+  owner        User?                     @relation("OpportunityOwner", fields: [ownerId], references: [id])
+  branch       Branch?                   @relation(fields: [branchId], references: [id])
+  lead         Lead?
+  stageHistory OpportunityStageHistory[]
+  activities   Activity[]
+  quotations   Quotation[]
+  sales        Sale[]
+  reservations VehicleReservation[]
+  appointments Appointment[]
+
+  @@index([stage])
+  @@index([ownerId, stage])
+  @@map("opportunities")
+}
+
+model OpportunityStageHistory {
+  id            String            @id @default(cuid())
+  opportunityId String
+  fromStage     OpportunityStage?
+  toStage       OpportunityStage
+  userId        String?
+  note          String?
+  createdAt     DateTime          @default(now())
+  opportunity   Opportunity       @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  @@map("opportunity_stage_history")
+}
+
+enum ActivityType {
+  CALL
+  MEETING
+  TASK
+  NOTE
+  EMAIL
+  WHATSAPP
+  VISIT
+  TEST_DRIVE
+}
+
+// Interacciones y seguimientos (programados o realizados).
+model Activity {
+  id            String       @id @default(cuid())
+  type          ActivityType
+  subject       String
+  body          String?
+  dueAt         DateTime?
+  completedAt   DateTime?
+  outcome       String?
+  ownerId       String?
+  createdById   String?
+  customerId    String?
+  leadId        String?
+  opportunityId String?
+  createdAt     DateTime     @default(now())
+
+  owner       User?        @relation("ActivityOwner", fields: [ownerId], references: [id])
+  createdBy   User?        @relation("ActivityCreator", fields: [createdById], references: [id])
+  customer    Customer?    @relation(fields: [customerId], references: [id])
+  lead        Lead?        @relation(fields: [leadId], references: [id])
+  opportunity Opportunity? @relation(fields: [opportunityId], references: [id])
+
+  @@index([ownerId, completedAt, dueAt])
+  @@map("activities")
+}
+
+enum CommChannel {
+  EMAIL
+  WHATSAPP
+  SMS
+  CALL
+}
+
+enum CommDirection {
+  INBOUND
+  OUTBOUND
+}
+
+// Registro de comunicaciones. El envío real depende de integraciones configuradas.
+model Communication {
+  id         String        @id @default(cuid())
+  channel    CommChannel
+  direction  CommDirection
+  customerId String?
+  leadId     String?
+  subject    String?
+  body       String
+  status     String        @default("LOGGED") // LOGGED, QUEUED, SENT, FAILED
+  userId     String?
+  createdAt  DateTime      @default(now())
+  customer   Customer?     @relation(fields: [customerId], references: [id])
+  lead       Lead?         @relation(fields: [leadId], references: [id])
+
+  @@map("communications")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Ventas
+// ─────────────────────────────────────────────────────────────
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+model Quotation {
+  id                   String          @id @default(cuid())
+  number               String          @unique
+  customerId           String
+  opportunityId        String?
+  vehicleId            String
+  branchId             String
+  sellerId             String?
+  status               QuotationStatus @default(DRAFT)
+  price                Decimal         @db.Decimal(14, 2)
+  discount             Decimal         @default(0) @db.Decimal(14, 2)
+  taxAmount            Decimal         @default(0) @db.Decimal(14, 2)
+  total                Decimal         @db.Decimal(14, 2)
+  downPayment          Decimal?        @db.Decimal(14, 2)
+  validUntil           DateTime
+  discountApprovedById String?
+  notes                String?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  customer    Customer     @relation(fields: [customerId], references: [id])
+  opportunity Opportunity? @relation(fields: [opportunityId], references: [id])
+  vehicle     Vehicle      @relation(fields: [vehicleId], references: [id])
+  branch      Branch       @relation(fields: [branchId], references: [id])
+  seller      User?        @relation("QuotationSeller", fields: [sellerId], references: [id])
+  sale        Sale?
+
+  @@map("quotations")
+}
+
+enum SaleStatus {
+  OPEN // con saldo pendiente o sin entregar
+  PAID // saldo cero, pendiente de entrega
+  DELIVERED
+  CANCELLED
+}
+
+model Sale {
+  id             String     @id @default(cuid())
+  number         String     @unique
+  customerId     String
+  vehicleId      String
+  quotationId    String?    @unique
+  opportunityId  String?
+  branchId       String
+  sellerId       String?
+  status         SaleStatus @default(OPEN)
+  price          Decimal    @db.Decimal(14, 2)
+  discount       Decimal    @default(0) @db.Decimal(14, 2)
+  taxAmount      Decimal    @default(0) @db.Decimal(14, 2)
+  total          Decimal    @db.Decimal(14, 2)
+  paidAmount     Decimal    @default(0) @db.Decimal(14, 2)
+  balance        Decimal    @db.Decimal(14, 2)
+  costAtSale     Decimal    @db.Decimal(14, 2)
+  grossProfit    Decimal    @db.Decimal(14, 2)
+  notes          String?
+  soldAt         DateTime   @default(now())
+  deliveredAt    DateTime?
+  cancelledAt    DateTime?
+  cancelledById  String?
+  cancelReason   String?
+  createdById    String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  customer    Customer            @relation(fields: [customerId], references: [id])
+  vehicle     Vehicle             @relation(fields: [vehicleId], references: [id])
+  quotation   Quotation?          @relation(fields: [quotationId], references: [id])
+  opportunity Opportunity?        @relation(fields: [opportunityId], references: [id])
+  branch      Branch              @relation(fields: [branchId], references: [id])
+  seller      User?               @relation("SaleSeller", fields: [sellerId], references: [id])
+  payments    SalePayment[]
+  invoices    Invoice[]
+  commissions Commission[]
+  receivable  AccountReceivable?
+  reservation VehicleReservation?
+  financing   FinancingRequest[]
+
+  @@index([soldAt])
+  @@map("sales")
+}
+
+enum PaymentMethod {
+  CASH
+  TRANSFER
+  CHECK
+  CARD
+  FINANCING
+  TRADE_IN
+}
+
+model SalePayment {
+  id            String        @id @default(cuid())
+  saleId        String
+  receiptNumber String        @unique
+  amount        Decimal       @db.Decimal(14, 2)
+  method        PaymentMethod
+  reference     String?
+  isDownPayment Boolean       @default(false)
+  cashRegisterId String?
+  bankAccountId String?
+  receivedAt    DateTime      @default(now())
+  receivedById  String?
+  voidedAt      DateTime?
+  voidedById    String?
+  voidReason    String?
+  createdAt     DateTime      @default(now())
+
+  sale        Sale          @relation(fields: [saleId], references: [id])
+  transaction Transaction?
+
+  @@map("sale_payments")
+}
+
+enum InvoiceKind {
+  INTERNAL // documento comercial interno, NO es comprobante fiscal
+  FISCAL // reservado para comprobantes fiscales (NCF / e-CF) — no implementado
+}
+
+model Invoice {
+  id        String      @id @default(cuid())
+  number    String      @unique
+  kind      InvoiceKind @default(INTERNAL)
+  ncf       String?     @unique
+  saleId    String
+  subtotal  Decimal     @db.Decimal(14, 2)
+  taxAmount Decimal     @db.Decimal(14, 2)
+  total     Decimal     @db.Decimal(14, 2)
+  issuedAt  DateTime    @default(now())
+  voidedAt  DateTime?
+  sale      Sale        @relation(fields: [saleId], references: [id])
+
+  @@map("invoices")
+}
+
+enum CommissionStatus {
+  PENDING
+  APPROVED
+  PAID
+  VOID
+}
+
+model Commission {
+  id        String           @id @default(cuid())
+  saleId    String
+  userId    String
+  rate      Decimal          @db.Decimal(5, 2)
+  base      Decimal          @db.Decimal(14, 2)
+  amount    Decimal          @db.Decimal(14, 2)
+  status    CommissionStatus @default(PENDING)
+  paidAt    DateTime?
+  createdAt DateTime         @default(now())
+  sale      Sale             @relation(fields: [saleId], references: [id])
+  user      User             @relation(fields: [userId], references: [id])
+
+  @@map("commissions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Financiamiento
+// ─────────────────────────────────────────────────────────────
+
+model FinancialInstitution {
+  id          String             @id @default(cuid())
+  name        String             @unique
+  type        String             @default("BANK") // BANK, COOPERATIVE, FINANCIERA
+  contactName String?
+  phone       String?
+  email       String?
+  defaultRate Decimal?           @db.Decimal(6, 3)
+  active      Boolean            @default(true)
+  requests    FinancingRequest[]
+
+  @@map("financial_institutions")
+}
+
+enum FinancingStatus {
+  DRAFT
+  SUBMITTED
+  IN_REVIEW
+  APPROVED
+  REJECTED
+  DISBURSED
+  CANCELLED
+}
+
+model FinancingRequest {
+  id             String          @id @default(cuid())
+  customerId     String
+  vehicleId      String
+  saleId         String?
+  institutionId  String?
+  branchId       String?
+  price          Decimal         @db.Decimal(14, 2)
+  downPayment    Decimal         @db.Decimal(14, 2)
+  amount         Decimal         @db.Decimal(14, 2)
+  annualRate     Decimal         @db.Decimal(6, 3)
+  termMonths     Int
+  monthlyPayment Decimal         @db.Decimal(14, 2)
+  method         String          @default("FRENCH") // FRENCH (cuota fija), GERMAN (amortización constante)
+  status         FinancingStatus @default(DRAFT)
+  submittedAt    DateTime?
+  decisionAt     DateTime?
+  nextActionAt   DateTime?
+  notes          String?
+  createdById    String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  customer    Customer              @relation(fields: [customerId], references: [id])
+  vehicle     Vehicle               @relation(fields: [vehicleId], references: [id])
+  sale        Sale?                 @relation(fields: [saleId], references: [id])
+  institution FinancialInstitution? @relation(fields: [institutionId], references: [id])
+  branch      Branch?               @relation(fields: [branchId], references: [id])
+
+  @@map("financing_requests")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Finanzas operativas
+// ─────────────────────────────────────────────────────────────
+
+model CashRegister {
+  id        String        @id @default(cuid())
+  branchId  String
+  name      String
+  active    Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  branch    Branch        @relation(fields: [branchId], references: [id])
+  sessions  CashSession[]
+  transactions Transaction[]
+
+  @@unique([branchId, name])
+  @@map("cash_registers")
+}
+
+model CashSession {
+  id              String       @id @default(cuid())
+  cashRegisterId  String
+  openedById      String
+  openedAt        DateTime     @default(now())
+  openingAmount   Decimal      @db.Decimal(14, 2)
+  closedById      String?
+  closedAt        DateTime?
+  countedAmount   Decimal?     @db.Decimal(14, 2)
+  expectedAmount  Decimal?     @db.Decimal(14, 2)
+  difference      Decimal?     @db.Decimal(14, 2)
+  notes           String?
+  cashRegister    CashRegister @relation(fields: [cashRegisterId], references: [id])
+  transactions    Transaction[]
+
+  @@index([cashRegisterId, closedAt])
+  @@map("cash_sessions")
+}
+
+model BankAccount {
+  id             String        @id @default(cuid())
+  name           String
+  bankName       String
+  accountNumber  String
+  currency       String        @default("DOP")
+  openingBalance Decimal       @default(0) @db.Decimal(14, 2)
+  branchId       String?
+  active         Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  branch         Branch?       @relation(fields: [branchId], references: [id])
+  transactions   Transaction[]
+
+  @@unique([bankName, accountNumber])
+  @@map("bank_accounts")
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER_IN
+  TRANSFER_OUT
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+}
+
+// Libro de movimientos de dinero (caja y bancos). Se anula, nunca se borra.
+model Transaction {
+  id               String          @id @default(cuid())
+  type             TransactionType
+  amount           Decimal         @db.Decimal(14, 2) // siempre positivo; el tipo define el signo
+  date             DateTime        @default(now())
+  description      String
+  category         String? // VEHICLE_SALE, EXPENSE, AP_PAYMENT, TRANSFER, OPENING...
+  branchId         String
+  cashRegisterId   String?
+  cashSessionId    String?
+  bankAccountId    String?
+  salePaymentId    String?         @unique
+  expenseId        String?         @unique
+  payablePaymentId String?         @unique
+  transferGroupId  String?
+  reference        String?
+  reconciled       Boolean         @default(false)
+  reconciledAt     DateTime?
+  voidedAt         DateTime?
+  voidReason       String?
+  createdById      String?
+  createdAt        DateTime        @default(now())
+
+  branch         Branch          @relation(fields: [branchId], references: [id])
+  cashRegister   CashRegister?   @relation(fields: [cashRegisterId], references: [id])
+  cashSession    CashSession?    @relation(fields: [cashSessionId], references: [id])
+  bankAccount    BankAccount?    @relation(fields: [bankAccountId], references: [id])
+  salePayment    SalePayment?    @relation(fields: [salePaymentId], references: [id])
+  expense        Expense?        @relation(fields: [expenseId], references: [id])
+  payablePayment PayablePayment? @relation(fields: [payablePaymentId], references: [id])
+
+  @@index([date])
+  @@index([branchId, date])
+  @@map("transactions")
+}
+
+model ExpenseCategory {
+  id       String    @id @default(cuid())
+  code     String    @unique
+  name     String
+  active   Boolean   @default(true)
+  expenses Expense[]
+
+  @@map("expense_categories")
+}
+
+model CostCenter {
+  id       String    @id @default(cuid())
+  code     String    @unique
+  name     String
+  active   Boolean   @default(true)
+  expenses Expense[]
+
+  @@map("cost_centers")
+}
+
+enum ExpenseStatus {
+  PAID
+  PENDING // genera cuenta por pagar
+  VOID
+}
+
+model Expense {
+  id            String        @id @default(cuid())
+  categoryId    String
+  costCenterId  String?
+  branchId      String
+  supplierId    String?
+  vehicleId     String?
+  description   String
+  amount        Decimal       @db.Decimal(14, 2)
+  date          DateTime      @default(now())
+  status        ExpenseStatus @default(PAID)
+  reference     String?
+  createdById   String?
+  voidedAt      DateTime?
+  voidReason    String?
+  createdAt     DateTime      @default(now())
+
+  category    ExpenseCategory @relation(fields: [categoryId], references: [id])
+  costCenter  CostCenter?     @relation(fields: [costCenterId], references: [id])
+  branch      Branch          @relation(fields: [branchId], references: [id])
+  supplier    Supplier?       @relation(fields: [supplierId], references: [id])
+  vehicle     Vehicle?        @relation(fields: [vehicleId], references: [id])
+  transaction Transaction?
+  payable     AccountPayable?
+  vehicleCost VehicleCost?
+
+  @@index([date])
+  @@map("expenses")
+}
+
+enum DebtStatus {
+  OPEN
+  PARTIAL
+  PAID
+  VOID
+}
+
+model AccountReceivable {
+  id          String     @id @default(cuid())
+  customerId  String
+  saleId      String?    @unique
+  description String
+  amount      Decimal    @db.Decimal(14, 2)
+  balance     Decimal    @db.Decimal(14, 2)
+  dueDate     DateTime?
+  status      DebtStatus @default(OPEN)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  customer    Customer   @relation(fields: [customerId], references: [id])
+  sale        Sale?      @relation(fields: [saleId], references: [id])
+
+  @@map("accounts_receivable")
+}
+
+model AccountPayable {
+  id          String           @id @default(cuid())
+  supplierId  String
+  purchaseId  String?
+  expenseId   String?          @unique
+  maintenanceOrderId String?
+  description String
+  amount      Decimal          @db.Decimal(14, 2)
+  balance     Decimal          @db.Decimal(14, 2)
+  dueDate     DateTime?
+  status      DebtStatus       @default(OPEN)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  supplier    Supplier         @relation(fields: [supplierId], references: [id])
+  purchase    Purchase?        @relation(fields: [purchaseId], references: [id])
+  expense     Expense?         @relation(fields: [expenseId], references: [id])
+  maintenanceOrder MaintenanceOrder? @relation(fields: [maintenanceOrderId], references: [id])
+  payments    PayablePayment[]
+
+  @@map("accounts_payable")
+}
+
+model PayablePayment {
+  id          String         @id @default(cuid())
+  payableId   String
+  amount      Decimal        @db.Decimal(14, 2)
+  method      PaymentMethod
+  reference   String?
+  paidAt      DateTime       @default(now())
+  createdById String?
+  payable     AccountPayable @relation(fields: [payableId], references: [id])
+  transaction Transaction?
+
+  @@map("payable_payments")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Mantenimiento y servicios
+// ─────────────────────────────────────────────────────────────
+
+enum MaintenanceType {
+  PREPARATION
+  INSPECTION
+  REPAIR
+  PREVENTIVE
+}
+
+enum MaintenanceStatus {
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model MaintenanceOrder {
+  id            String            @id @default(cuid())
+  number        String            @unique
+  vehicleId     String
+  branchId      String
+  type          MaintenanceType
+  status        MaintenanceStatus @default(OPEN)
+  supplierId    String? // taller externo
+  responsibleId String?
+  description   String
+  scheduledAt   DateTime?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  totalCost     Decimal           @default(0) @db.Decimal(14, 2)
+  createdById   String?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  vehicle  Vehicle           @relation(fields: [vehicleId], references: [id])
+  branch   Branch            @relation(fields: [branchId], references: [id])
+  supplier Supplier?         @relation(fields: [supplierId], references: [id])
+  items    MaintenanceItem[]
+  costs    VehicleCost[]
+  payables AccountPayable[]
+
+  @@map("maintenance_orders")
+}
+
+model MaintenanceItem {
+  id          String           @id @default(cuid())
+  orderId     String
+  kind        String // PART, LABOR, SERVICE
+  description String
+  quantity    Decimal          @default(1) @db.Decimal(10, 2)
+  unitCost    Decimal          @db.Decimal(14, 2)
+  order       MaintenanceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("maintenance_items")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Agenda, tareas, marketing
+// ─────────────────────────────────────────────────────────────
+
+enum AppointmentType {
+  VISIT
+  TEST_DRIVE
+  MEETING
+  FOLLOW_UP
+  DELIVERY
+  MAINTENANCE
+  INTERNAL
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  DONE
+  CANCELLED
+  NO_SHOW
+}
+
+model Appointment {
+  id             String            @id @default(cuid())
+  type           AppointmentType
+  title          String
+  startAt        DateTime
+  endAt          DateTime
+  status         AppointmentStatus @default(SCHEDULED)
+  assignedToId   String?
+  branchId       String?
+  customerId     String?
+  vehicleId      String?
+  opportunityId  String?
+  notes          String?
+  reminderSentAt DateTime?
+  createdById    String?
+  createdAt      DateTime          @default(now())
+
+  assignedTo  User?        @relation("AppointmentAssignee", fields: [assignedToId], references: [id])
+  branch      Branch?      @relation(fields: [branchId], references: [id])
+  customer    Customer?    @relation(fields: [customerId], references: [id])
+  vehicle     Vehicle?     @relation(fields: [vehicleId], references: [id])
+  opportunity Opportunity? @relation(fields: [opportunityId], references: [id])
+
+  @@index([startAt])
+  @@map("appointments")
+}
+
+enum TaskStatus {
+  OPEN
+  DONE
+  CANCELLED
+}
+
+enum Priority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+model Task {
+  id          String     @id @default(cuid())
+  title       String
+  description String?
+  dueAt       DateTime?
+  priority    Priority   @default(NORMAL)
+  status      TaskStatus @default(OPEN)
+  assigneeId  String?
+  createdById String?
+  entityType  String? // lead, opportunity, customer, vehicle, sale, purchase...
+  entityId    String?
+  source      String? // MANUAL, AUTOMATION
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+
+  assignee  User? @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  createdBy User? @relation("TaskCreator", fields: [createdById], references: [id])
+
+  @@index([assigneeId, status])
+  @@map("tasks")
+}
+
+enum CampaignStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  FINISHED
+}
+
+model Campaign {
+  id          String         @id @default(cuid())
+  code        String         @unique // se usa como utm_campaign / ?c= en la web
+  name        String
+  channel     String // FACEBOOK, INSTAGRAM, GOOGLE, WHATSAPP, EMAIL, RADIO, EVENT, OTHER
+  kind        String         @default("CAMPAIGN") // CAMPAIGN, PROMOTION
+  budget      Decimal        @default(0) @db.Decimal(14, 2)
+  spent       Decimal        @default(0) @db.Decimal(14, 2)
+  startDate   DateTime
+  endDate     DateTime?
+  status      CampaignStatus @default(DRAFT)
+  description String?
+  createdAt   DateTime       @default(now())
+  leads       Lead[]
+
+  @@map("campaigns")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Notificaciones y automatizaciones
+// ─────────────────────────────────────────────────────────────
+
+enum NotificationCategory {
+  SALES
+  CUSTOMERS
+  INVENTORY
+  FINANCE
+  APPOINTMENTS
+  TASKS
+  APPROVALS
+  SYSTEM
+}
+
+model Notification {
+  id        String               @id @default(cuid())
+  userId    String
+  category  NotificationCategory
+  priority  Priority             @default(NORMAL)
+  title     String
+  body      String?
+  link      String?
+  dedupeKey String?
+  readAt    DateTime?
+  emailedAt DateTime?
+  createdAt DateTime             @default(now())
+  user      User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  userId   String
+  category NotificationCategory
+  inApp    Boolean              @default(true)
+  email    Boolean              @default(false)
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, category])
+  @@map("notification_preferences")
+}
+
+model AutomationRule {
+  id          String          @id @default(cuid())
+  key         String          @unique
+  name        String
+  description String?
+  trigger     String // LEAD_CREATED, SALE_COMPLETED, ... o SCHEDULE:*
+  action      String // ASSIGN_SELLER_ROUND_ROBIN, CREATE_TASK, NOTIFY_ROLES, ...
+  config      Json            @default("{}")
+  enabled     Boolean         @default(true)
+  lastRunAt   DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  logs        AutomationLog[]
+
+  @@map("automation_rules")
+}
+
+model AutomationLog {
+  id         String         @id @default(cuid())
+  ruleId     String
+  trigger    String
+  entityType String?
+  entityId   String?
+  status     String // SUCCESS, SKIPPED, FAILED
+  message    String?
+  createdAt  DateTime       @default(now())
+  rule       AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@index([ruleId, createdAt])
+  @@map("automation_logs")
+}
