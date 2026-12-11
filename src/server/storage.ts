@@ -2,13 +2,17 @@ import "server-only";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { get as blobGet, put as blobPut } from "@vercel/blob";
 import { invalid } from "./errors";
 
 /**
  * Almacenamiento de archivos.
  * - STORAGE_DRIVER=local (desarrollo): disco en ./uploads. NO usar en Vercel (disco efímero).
+ * - STORAGE_DRIVER=blob (Vercel): Vercel Blob en un almacén PRIVADO, con BLOB_READ_WRITE_TOKEN
+ *   (Vercel la crea al conectar el almacén al proyecto).
  * - STORAGE_DRIVER=supabase (producción): Supabase Storage, con SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY.
- *   Bucket privado "caremo" (SUPABASE_BUCKET). Todo archivo se sirve a través de /api/files,
+ *   Bucket privado "caremo" (SUPABASE_BUCKET).
+ * En todos los casos el archivo se sirve a través de /api/files,
  *   que comprueba permisos para documentos; las fotos de vehículos publicados son públicas.
  */
 
@@ -20,7 +24,7 @@ export const MAX_DOC_BYTES = 15 * 1024 * 1024;
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif", "application/pdf": "pdf" };
 
 const LOCAL_ROOT = path.join(process.cwd(), "uploads");
-const driver = () => (process.env.STORAGE_DRIVER ?? "local") as "local" | "supabase";
+const driver = () => (process.env.STORAGE_DRIVER ?? "local") as "local" | "supabase" | "blob";
 
 function supabase() {
   const url = process.env.SUPABASE_URL;
@@ -47,7 +51,9 @@ export async function storeFile(file: File, folder: string, allowed: string[], m
   const mime = sniff(buf);
   if (!mime || !allowed.includes(mime)) throw invalid("Tipo de archivo no permitido.");
   const key = `${folder}/${Date.now()}-${randomBytes(8).toString("hex")}.${EXT[mime]}`;
-  if (driver() === "supabase") {
+  if (driver() === "blob") {
+    await blobPut(key, buf, { access: "private", contentType: mime, addRandomSuffix: false, allowOverwrite: false });
+  } else if (driver() === "supabase") {
     const s = supabase();
     const res = await fetch(`${s.url}/storage/v1/object/${s.bucket}/${key}`, {
       method: "POST",
@@ -67,6 +73,11 @@ export async function readStoredFile(key: string): Promise<{ body: Buffer; mime:
   if (key.includes("..")) return null;
   const ext = key.split(".").pop() ?? "";
   const mime = Object.entries(EXT).find(([, e]) => e === ext)?.[0] ?? "application/octet-stream";
+  if (driver() === "blob") {
+    const res = await blobGet(key, { access: "private" });
+    if (!res || res.statusCode !== 200) return null;
+    return { body: Buffer.from(await new Response(res.stream).arrayBuffer()), mime };
+  }
   if (driver() === "supabase") {
     const s = supabase();
     const res = await fetch(`${s.url}/storage/v1/object/authenticated/${s.bucket}/${key}`, { headers: { Authorization: `Bearer ${s.key}` } });

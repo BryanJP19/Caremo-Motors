@@ -1,9 +1,10 @@
 import "server-only";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, Prisma } from "@/generated/prisma/client";
+import { databaseUrl } from "@/lib/database-url";
 
 function createClient() {
-  const connectionString = process.env.DATABASE_URL;
+  const connectionString = databaseUrl();
   if (!connectionString) throw new Error("DATABASE_URL no está configurada");
   const adapter = new PrismaPg({ connectionString });
   return new PrismaClient({
