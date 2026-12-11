@@ -47,7 +47,8 @@ const PEOPLE = [
 ] as const;
 
 const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000);
-const pwd = () => `Demo-${randomBytes(9).toString("base64url")}`;
+// Siempre cumple la política (mayúscula, minúscula y número), sea cual sea el sufijo aleatorio.
+const pwd = () => `Demo-${randomBytes(9).toString("base64url")}7a`;
 
 async function main() {
   if (process.env.NODE_ENV === "production" && process.env.DEMO_SEED_ALLOW !== "1") {
@@ -69,7 +70,9 @@ async function main() {
     create: { code: "DEMO-STI", name: "Santiago (Demo)", city: "Santiago", address: "Av. 27 de Febrero, Santiago (dirección de demostración)" },
     update: {},
   });
-  await db.cashRegister.create({ data: { branchId: santiago.id, name: "Caja Santiago (Demo)" } });
+  if (!(await db.cashRegister.findFirst({ where: { branchId: santiago.id } }))) {
+    await db.cashRegister.create({ data: { branchId: santiago.id, name: "Caja Santiago (Demo)" } });
+  }
   const sellerRole = await db.role.findUniqueOrThrow({ where: { key: "seller" } });
   const credentials: string[] = [];
   const sellers = [];
